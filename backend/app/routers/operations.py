@@ -41,6 +41,19 @@ def _run_refresh() -> None:
             except Exception:
                 pass
 
+        # Generate post-market alerts for signal flips and sentiment spikes
+        try:
+            from app.database import SessionLocal
+            from app.routers.alerts import generate_post_market_alerts
+
+            db = SessionLocal()
+            try:
+                generate_post_market_alerts(db)
+            finally:
+                db.close()
+        except Exception:
+            pass
+
         _refresh_state["status"] = "completed"
     except Exception as error:
         _refresh_state.update({"status": "failed", "error": str(error)})

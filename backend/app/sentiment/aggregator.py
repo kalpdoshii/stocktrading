@@ -72,6 +72,12 @@ def aggregate_sentiment(tickers: list[str] | None = None) -> dict:
 
             days_scored = 0
 
+            # Fetch existing scores for this ticker to avoid re-running FinBERT on unchanged data
+            existing_scores = {
+                (row.date, row.source_type): row
+                for row in db.query(SentimentScore).filter(SentimentScore.ticker == ticker).all()
+            }
+
             for d in all_dates:
                 news_texts = news_by_date.get(d, [])
                 reddit_texts = reddit_by_date.get(d, [])
@@ -79,24 +85,45 @@ def aggregate_sentiment(tickers: list[str] | None = None) -> dict:
                 # ---- Score news headlines ----
                 news_scores = None
                 if news_texts:
-                    sentiments = analyze_sentiment(news_texts)
-                    news_scores = _average_scores(sentiments)
-                    _upsert_score(db, ticker, d, "news", news_scores, len(news_texts))
+                    existing_news = existing_scores.get((d, "news"))
+                    if existing_news and existing_news.sample_count == len(news_texts):
+                        news_scores = {
+                            "positive": existing_news.positive_score,
+                            "negative": existing_news.negative_score,
+                            "neutral": existing_news.neutral_score,
+                            "compound": existing_news.compound_score,
+                        }
+                    else:
+                        sentiments = analyze_sentiment(news_texts)
+                        news_scores = _average_scores(sentiments)
+                        _upsert_score(db, ticker, d, "news", news_scores, len(news_texts))
 
                 # ---- Score Reddit posts ----
                 reddit_scores = None
                 if reddit_texts:
-                    sentiments = analyze_sentiment(reddit_texts)
-                    reddit_scores = _average_scores(sentiments)
-                    _upsert_score(db, ticker, d, "reddit", reddit_scores, len(reddit_texts))
+                    existing_reddit = existing_scores.get((d, "reddit"))
+                    if existing_reddit and existing_reddit.sample_count == len(reddit_texts):
+                        reddit_scores = {
+                            "positive": existing_reddit.positive_score,
+                            "negative": existing_reddit.negative_score,
+                            "neutral": existing_reddit.neutral_score,
+                            "compound": existing_reddit.compound_score,
+                        }
+                    else:
+                        sentiments = analyze_sentiment(reddit_texts)
+                        reddit_scores = _average_scores(sentiments)
+                        _upsert_score(db, ticker, d, "reddit", reddit_scores, len(reddit_texts))
 
                 # ---- Combined score (weighted average) ----
-                # Weight: 60% news, 40% reddit (news is generally more reliable)
-                combined = _combine_scores(news_scores, reddit_scores)
-                if combined:
-                    total_texts = len(news_texts) + len(reddit_texts)
-                    _upsert_score(db, ticker, d, "combined", combined, total_texts)
+                total_texts = len(news_texts) + len(reddit_texts)
+                existing_combined = existing_scores.get((d, "combined"))
+                if existing_combined and existing_combined.sample_count == total_texts:
                     days_scored += 1
+                else:
+                    combined = _combine_scores(news_scores, reddit_scores)
+                    if combined:
+                        _upsert_score(db, ticker, d, "combined", combined, total_texts)
+                        days_scored += 1
 
             db.commit()
             results[ticker] = days_scored

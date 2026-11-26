@@ -8,7 +8,14 @@ import React, { useState, useMemo } from 'react';
 import { useApi } from '../hooks/useApi';
 import { getMarketNews } from '../services/api';
 
-const FILTER_PILLS = ['All', 'Stocks', 'Sectors', 'Economy', 'Global', 'Bookmarks'];
+const FILTER_PILLS = [
+  'All',
+  'Banking & Finance',
+  'IT & Tech',
+  'Energy & Metals',
+  'Consumer & Pharma',
+  'Bookmarks',
+];
 
 // Sample high-quality images for news cards
 const NEWS_IMAGES = [
@@ -19,7 +26,7 @@ const NEWS_IMAGES = [
 ];
 
 export default function MarketNewsCard({ onSelectTicker }) {
-  const { data } = useApi(getMarketNews, 20);
+  const { data } = useApi(getMarketNews, 50);
   const [activeFilter, setActiveFilter] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [bookmarkedIds, setBookmarkedIds] = useState(new Set());
@@ -50,10 +57,30 @@ export default function MarketNewsCard({ onSelectTicker }) {
 
     if (activeFilter === 'Bookmarks') {
       list = list.filter((_, idx) => bookmarkedIds.has(idx));
-    } else if (activeFilter === 'Stocks') {
-      list = list.filter((item) => item.ticker);
-    } else if (activeFilter === 'Sectors') {
-      list = list.filter((item) => item.sector);
+    } else if (activeFilter === 'Banking & Finance') {
+      list = list.filter(
+        (item) =>
+          (item.sector || '').toLowerCase().includes('financial') ||
+          /bank|rbi|finance|hdfc|icici|sbi|loan|credit/i.test(item.headline || '')
+      );
+    } else if (activeFilter === 'IT & Tech') {
+      list = list.filter(
+        (item) =>
+          (item.sector || '').toLowerCase().includes('information technology') ||
+          /tech|tcs|infosys|wipro|software|ai |cloud|it /i.test(item.headline || '')
+      );
+    } else if (activeFilter === 'Energy & Metals') {
+      list = list.filter(
+        (item) =>
+          /oil|gas|metals|mining|utilities|power/i.test(item.sector || '') ||
+          /oil|coal|steel|power|energy|reliance|ongc|ntpc/i.test(item.headline || '')
+      );
+    } else if (activeFilter === 'Consumer & Pharma') {
+      list = list.filter(
+        (item) =>
+          /consumer|healthcare|automobile/i.test(item.sector || '') ||
+          /pharma|auto|motor|consumer|retail|fmcg/i.test(item.headline || '')
+      );
     }
 
     return list;

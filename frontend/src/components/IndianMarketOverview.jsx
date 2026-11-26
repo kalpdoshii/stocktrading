@@ -128,7 +128,15 @@ export default function IndianMarketOverview({ onSelectTicker }) {
         <div className="module-card__live-indicator">
           <span className="live-pulse" />
           <span className="live-text">Live</span>
-          <span className="live-date">21 Oct, 2026 03:30 PM</span>
+          <span className="live-date">
+            {data?.as_of
+              ? `${new Date(data.as_of).toLocaleDateString('en-IN', {
+                  day: '2-digit',
+                  month: 'short',
+                  year: 'numeric',
+                })} • EOD`
+              : 'Updating...'}
+          </span>
         </div>
       </div>
 
@@ -261,7 +269,7 @@ export default function IndianMarketOverview({ onSelectTicker }) {
             </svg>
             <span>Sector Performance</span>
           </div>
-          <div className="overview-list">
+          <div className="overview-list overview-list--scrollable">
             {sectors.map((sec) => {
               const isPositive = sec.change_pct >= 0;
               return (

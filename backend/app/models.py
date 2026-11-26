@@ -205,3 +205,61 @@ class ExperimentRecord(Base):
     baseline_metrics_json = Column(JSON)
     artifact_path         = Column(String(255))
     created_at            = Column(TIMESTAMP, server_default=func.now())
+
+
+class WatchlistItem(Base):
+    """Persisted user watchlist tickers."""
+    __tablename__ = "watchlist_items"
+
+    id       = Column(Integer, primary_key=True, autoincrement=True)
+    ticker   = Column(String(20), nullable=False, unique=True, index=True)
+    added_at = Column(TIMESTAMP, server_default=func.now())
+
+
+class PaperAccount(Base):
+    """Virtual paper-trading account balance."""
+    __tablename__ = "paper_accounts"
+
+    id              = Column(Integer, primary_key=True, autoincrement=True)
+    cash_balance    = Column(Float, nullable=False, default=1_000_000.0)
+    initial_capital = Column(Float, nullable=False, default=1_000_000.0)
+    updated_at      = Column(TIMESTAMP, server_default=func.now(), onupdate=func.now())
+
+
+class PaperPosition(Base):
+    """Open virtual stock positions."""
+    __tablename__ = "paper_positions"
+
+    id         = Column(Integer, primary_key=True, autoincrement=True)
+    ticker     = Column(String(20), nullable=False, unique=True, index=True)
+    quantity   = Column(Integer, nullable=False, default=0)
+    avg_price  = Column(Float, nullable=False, default=0.0)
+    updated_at = Column(TIMESTAMP, server_default=func.now(), onupdate=func.now())
+
+
+class PaperTrade(Base):
+    """Executed virtual paper-trading order log."""
+    __tablename__ = "paper_trades"
+
+    id              = Column(Integer, primary_key=True, autoincrement=True)
+    ticker          = Column(String(20), nullable=False, index=True)
+    side            = Column(Enum("BUY", "SELL"), nullable=False)
+    quantity        = Column(Integer, nullable=False)
+    price           = Column(Float, nullable=False)
+    total_value     = Column(Float, nullable=False)
+    signal_at_trade = Column(String(16))
+    created_at      = Column(TIMESTAMP, server_default=func.now())
+
+
+class AlertNotification(Base):
+    """Post-market signal flip and sentiment spike alerts."""
+    __tablename__ = "alert_notifications"
+
+    id         = Column(Integer, primary_key=True, autoincrement=True)
+    ticker     = Column(String(20), nullable=False, index=True)
+    alert_type = Column(String(40), nullable=False)
+    title      = Column(String(160), nullable=False)
+    message    = Column(Text, nullable=False)
+    severity   = Column(String(20), nullable=False, default="info")
+    is_read    = Column(Integer, nullable=False, default=0)
+    created_at = Column(TIMESTAMP, server_default=func.now())

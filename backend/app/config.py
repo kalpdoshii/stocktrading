@@ -29,11 +29,13 @@ DATABASE_URL = (
 )
 
 # ---- Stock Tickers ----
-# Comma-separated in .env, parsed into a list here
-TICKERS = [
+# Always include all built-in INDIAN_TICKERS plus any custom ones in .env
+_env_tickers = [
     t.strip()
-    for t in os.getenv("TICKERS", ",".join(INDIAN_TICKERS)).split(",")
+    for t in os.getenv("TICKERS", "").split(",")
+    if t.strip()
 ]
+TICKERS = list(dict.fromkeys([*INDIAN_TICKERS, *_env_tickers]))
 
 # ---- yfinance ----
 PRICE_HISTORY_YEARS = int(os.getenv("PRICE_HISTORY_YEARS", "2"))
@@ -52,7 +54,7 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
 
 # ---- Reddit Subreddits to Search ----
-SUBREDDITS = ["wallstreetbets", "stocks", "investing"]
+SUBREDDITS = ["IndianStockMarket", "dalalstreetbets", "stocks", "investing", "wallstreetbets"]
 
 # ---- Backtesting Defaults ----
 STARTING_CAPITAL = 10_000.0

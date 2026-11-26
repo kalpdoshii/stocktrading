@@ -13,14 +13,42 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.database import init_db
-from app.routers import tickers, predictions, sentiment, reasoning, backtest, market, news, operations
+from app.routers import (
+    tickers,
+    predictions,
+    sentiment,
+    reasoning,
+    backtest,
+    market,
+    news,
+    operations,
+    watchlist,
+    screener,
+    portfolio,
+    alerts,
+)
 from app.scheduler import start_scheduler, stop_scheduler
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Lifecycle events: create tables and start background scheduler on startup, stop on shutdown."""
+    """Lifecycle events: create tables, sync custom tickers, and start background scheduler on startup."""
     init_db()
+    try:
+        from app.database import SessionLocal
+        from app.models import StockMetadata
+        from app.config import TICKERS
+
+        db = SessionLocal()
+        try:
+            custom_rows = db.query(StockMetadata.ticker).filter(StockMetadata.is_active == 1).all()
+            for (t,) in custom_rows:
+                if t and t not in TICKERS:
+                    TICKERS.append(t)
+        finally:
+            db.close()
+    except Exception:
+        pass
     start_scheduler()
     yield
     stop_scheduler()
@@ -70,3 +98,7 @@ app.include_router(backtest.router, prefix="/api")
 app.include_router(market.router, prefix="/api")
 app.include_router(news.router, prefix="/api")
 app.include_router(operations.router, prefix="/api")
+app.include_router(watchlist.router, prefix="/api")
+app.include_router(screener.router, prefix="/api")
+app.include_router(portfolio.router, prefix="/api")
+app.include_router(alerts.router, prefix="/api")

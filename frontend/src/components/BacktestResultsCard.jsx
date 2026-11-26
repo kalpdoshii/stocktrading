@@ -29,7 +29,7 @@ function CustomEquityTooltip({ active, payload, label }) {
 }
 
 export default function BacktestResultsCard({ ticker, onSelectTicker, tickers: propTickers }) {
-  const { data, loading, execute } = useApi(getBacktest, ticker);
+  const { data, loading, refetch } = useApi(getBacktest, ticker);
   const { data: tickersData } = useApi(getTickers);
 
   const tickers = propTickers?.length ? propTickers : (tickersData?.tickers || []);
@@ -105,7 +105,7 @@ export default function BacktestResultsCard({ ticker, onSelectTicker, tickers: p
             </select>
           </div>
 
-          <div className="backtest-date-badge" onClick={() => execute()} title="Click to refresh backtest">
+          <div className="backtest-date-badge" onClick={() => refetch()} title="Click to refresh backtest">
             <span>{startDate} → {endDate}</span>
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67" />

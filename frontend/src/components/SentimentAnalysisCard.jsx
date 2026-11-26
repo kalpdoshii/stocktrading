@@ -103,8 +103,51 @@ export default function SentimentAnalysisCard({ ticker, onSelectTicker, tickers:
     negative_score: 0.024,
   };
 
-  const predSignal = prediction?.signal || 'DOWN';
-  const predConfidence = prediction?.confidence ? Math.round(prediction.confidence * 100) : 58;
+  const predSignal = sentimentData?.breakdown?.prediction?.signal || prediction?.signal || 'DOWN';
+  const predConfidence = sentimentData?.breakdown?.prediction?.confidence ?? (prediction?.confidence ? Math.round(prediction.confidence * 100) : 58);
+  const predConviction = sentimentData?.breakdown?.prediction?.interpretation || (
+    predSignal === 'UP' ? 'Bullish Conviction' : predSignal === 'DOWN' ? 'Bearish Conviction' : 'Neutral Conviction'
+  );
+
+  // Real 10-day trend data from sentiment history
+  const rawHistory = sentimentData?.history || [];
+  const trendItems = rawHistory.length > 0
+    ? rawHistory.slice(-10).map((item) => {
+        let dayLabel = item.date;
+        if (item.date && item.date.includes('-')) {
+          const parts = item.date.split('-');
+          if (parts.length === 3) {
+            const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+            const m = parseInt(parts[1], 10) - 1;
+            const d = parseInt(parts[2], 10);
+            if (m >= 0 && m < 12) {
+              dayLabel = `${months[m]} ${d}`;
+            }
+          }
+        }
+        const pos = Math.round((item.positive_score || 0) * 100);
+        const neu = Math.round((item.neutral_score || 0) * 100);
+        const neg = Math.round((item.negative_score || 0) * 100);
+        return {
+          day: dayLabel,
+          pos: Math.max(6, pos),
+          neu: Math.max(6, neu),
+          neg: Math.max(6, neg),
+          date: item.date,
+          compound: item.compound_score,
+        };
+      })
+    : DEFAULT_10_DAYS;
+
+  // Real breakdown values
+  const newsScore = sentimentData?.breakdown?.news?.score ?? latest.compound_score;
+  const newsInterp = sentimentData?.breakdown?.news?.interpretation ?? latest.interpretation;
+
+  const socialScore = sentimentData?.breakdown?.social?.score;
+  const socialInterp = sentimentData?.breakdown?.social?.interpretation || 'Neutral';
+
+  const momentumChange = sentimentData?.breakdown?.momentum?.change_pct;
+  const momentumInterp = sentimentData?.breakdown?.momentum?.interpretation || 'Neutral';
 
   // AI narrative text
   const narrative = explanation?.explanation || (
@@ -117,7 +160,7 @@ export default function SentimentAnalysisCard({ ticker, onSelectTicker, tickers:
       <div className="module-card__header sentiment-header">
         <div>
           <h2 className="module-card__title">Sentiment Analysis</h2>
-          <p className="module-card__subtitle">Understand market sentiment from news, social media and price movement</p>
+          <p className="module-card__subtitle">Understand market sentiment from news headlines, social media discussions, and price movement</p>
         </div>
 
         {/* Ticker Selector Dropdown */}
@@ -186,8 +229,8 @@ export default function SentimentAnalysisCard({ ticker, onSelectTicker, tickers:
 
         {/* 10 Daily Bars */}
         <div className="trend-bars-row">
-          {DEFAULT_10_DAYS.map((item, idx) => (
-            <div key={idx} className="trend-bar-col">
+          {trendItems.map((item, idx) => (
+            <div key={idx} className="trend-bar-col" title={`${item.day}: Pos ${item.pos}%, Neu ${item.neu}%, Neg ${item.neg}%`}>
               <div className="stacked-bar">
                 <div className="bar-segment bar-pos" style={{ height: `${item.pos}%` }} />
                 <div className="bar-segment bar-neu" style={{ height: `${item.neu * 0.5}%` }} />
@@ -206,35 +249,53 @@ export default function SentimentAnalysisCard({ ticker, onSelectTicker, tickers:
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2Z"/></svg>
             News Sentiment
           </div>
-          <div className="sentiment-metric-score">0.38</div>
-          <div className="sentiment-metric-status text-neutral">Neutral</div>
+          <div className={`sentiment-metric-score ${newsScore > 0 ? 'text-up' : newsScore < 0 ? 'text-down' : 'text-neutral'}`}>
+            {newsScore !== null && newsScore !== undefined ? (newsScore > 0 ? `+${newsScore.toFixed(3)}` : newsScore.toFixed(3)) : '0.000'}
+          </div>
+          <div className={`sentiment-metric-status ${newsScore > 0 ? 'text-up' : newsScore < 0 ? 'text-down' : 'text-neutral'}`}>
+            {newsInterp}
+          </div>
         </div>
 
         <div className="sentiment-metric-card">
-          <div className="sentiment-metric-title text-up">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          <div className="sentiment-metric-title">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+            </svg>
             Social Media
           </div>
-          <div className="sentiment-metric-score text-up">0.52</div>
-          <div className="sentiment-metric-status text-up">Positive</div>
+          <div className={`sentiment-metric-score ${socialScore > 0 ? 'text-up' : socialScore < 0 ? 'text-down' : 'text-neutral'}`}>
+            {socialScore !== null && socialScore !== undefined ? (socialScore > 0 ? `+${socialScore.toFixed(3)}` : socialScore.toFixed(3)) : '0.000'}
+          </div>
+          <div className={`sentiment-metric-status ${socialScore > 0 ? 'text-up' : socialScore < 0 ? 'text-down' : 'text-neutral'}`}>
+            {socialInterp}
+          </div>
         </div>
 
         <div className="sentiment-metric-card">
-          <div className="sentiment-metric-title text-down">
+          <div className="sentiment-metric-title">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="23 18 13.5 8.5 8.5 13.5 1 6"/></svg>
             Price Momentum
           </div>
-          <div className="sentiment-metric-score text-down">-0.21</div>
-          <div className="sentiment-metric-status text-down">Negative</div>
+          <div className={`sentiment-metric-score ${momentumChange > 0 ? 'text-up' : momentumChange < 0 ? 'text-down' : 'text-neutral'}`}>
+            {momentumChange !== null && momentumChange !== undefined ? `${momentumChange > 0 ? '+' : ''}${momentumChange.toFixed(2)}%` : '0.00%'}
+          </div>
+          <div className={`sentiment-metric-status ${momentumChange > 0 ? 'text-up' : momentumChange < 0 ? 'text-down' : 'text-neutral'}`}>
+            {momentumInterp}
+          </div>
         </div>
 
         <div className="sentiment-metric-card">
-          <div className="sentiment-metric-title text-up">
+          <div className="sentiment-metric-title">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
             Overall Sentiment
           </div>
-          <div className="sentiment-metric-score text-up">{latest.compound_score > 0 ? `+${latest.compound_score.toFixed(3)}` : latest.compound_score.toFixed(3)}</div>
-          <div className="sentiment-metric-status text-up">{latest.interpretation}</div>
+          <div className={`sentiment-metric-score ${latest.compound_score > 0 ? 'text-up' : latest.compound_score < 0 ? 'text-down' : 'text-neutral'}`}>
+            {latest.compound_score > 0 ? `+${latest.compound_score.toFixed(3)}` : latest.compound_score.toFixed(3)}
+          </div>
+          <div className={`sentiment-metric-status ${latest.compound_score > 0 ? 'text-up' : latest.compound_score < 0 ? 'text-down' : 'text-neutral'}`}>
+            {latest.interpretation}
+          </div>
         </div>
       </div>
     </div>

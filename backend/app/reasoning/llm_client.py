@@ -103,21 +103,38 @@ def _call_gemini(prompt: str) -> str:
         import google.generativeai as genai
 
         genai.configure(api_key=GEMINI_API_KEY)
-        model = genai.GenerativeModel("gemini-1.5-flash")
-
-        for attempt in range(MAX_RETRIES):
+        # Use current active models
+        model_names = ["gemini-3.8-flash", "gemini-flash-latest"]
+        
+        last_error = None
+        for model_name in model_names:
             try:
-                response = model.generate_content(prompt)
-                return response.text.strip()
-
+                model = genai.GenerativeModel(model_name)
+                for attempt in range(MAX_RETRIES):
+                    try:
+                        response = model.generate_content(prompt)
+                        if response and response.text:
+                            return response.text.strip()
+                    except Exception as e:
+                        last_error = e
+                        err_str = str(e).lower()
+                        # If quota exceeded on free tier, wait or break to fallback
+                        if "quota exceeded" in err_str or "resource_exhausted" in err_str or "429" in err_str:
+                            logger.warning(f"Gemini quota limit hit on {model_name}: {e}. Retrying with backoff...")
+                            time.sleep(max(RETRY_DELAY_SECONDS * (attempt + 1), 2))
+                        elif attempt < MAX_RETRIES - 1:
+                            logger.warning(
+                                f"Gemini attempt {attempt + 1} on {model_name} failed: {e}. Retrying..."
+                            )
+                            time.sleep(RETRY_DELAY_SECONDS * (attempt + 1))
+                        else:
+                            break
             except Exception as e:
-                if attempt < MAX_RETRIES - 1:
-                    logger.warning(
-                        f"Gemini attempt {attempt + 1} failed: {e}. Retrying..."
-                    )
-                    time.sleep(RETRY_DELAY_SECONDS * (attempt + 1))
-                else:
-                    raise
+                last_error = e
+                continue
+
+        logger.warning(f"Gemini API returned error or quota limit: {last_error}. Using template fallback.")
+        return _fallback_explanation(prompt)
 
     except ImportError:
         logger.error("google-generativeai not installed")

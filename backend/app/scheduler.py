@@ -11,6 +11,11 @@ from app.config import (
     AUTO_REFRESH_MINUTE,
     AUTO_REFRESH_TIMEZONE,
 )
+from app.market_calendar import (
+    get_last_nse_trading_day,
+    get_next_nse_trading_day,
+    is_nse_trading_day,
+)
 from app.routers.operations import _run_refresh, _refresh_state
 
 logger = logging.getLogger(__name__)
@@ -27,15 +32,19 @@ def _seconds_until_next_run() -> float:
         second=0,
         microsecond=0,
     )
-    if target <= now or now.weekday() >= 5:
-        target += timedelta(days=1)
-    while target.weekday() >= 5:
-        target += timedelta(days=1)
+    if target <= now or not is_nse_trading_day(target.date()):
+        next_day = get_next_nse_trading_day(now.date() + timedelta(days=1) if target <= now else now.date())
+        target = target.replace(year=next_day.year, month=next_day.month, day=next_day.day)
     return max(1.0, (target - now).total_seconds())
 
 
+def _get_last_market_day(now: datetime):
+    """Calculate the most recent date on which the Indian stock market has closed."""
+    return get_last_nse_trading_day(now, market_close_hour=AUTO_REFRESH_HOUR)
+
+
 def _check_and_run_initial_refresh() -> None:
-    """Check on startup if market has closed today and today's price data is missing."""
+    """Check on startup if market has completed a trading day and latest price data is missing."""
     try:
         from app.database import SessionLocal
         from app.models import PriceData
@@ -47,16 +56,17 @@ def _check_and_run_initial_refresh() -> None:
 
         timezone = ZoneInfo(AUTO_REFRESH_TIMEZONE)
         now = datetime.now(timezone)
-        today = now.date()
+        last_market_day = _get_last_market_day(now)
 
-        # If today is a weekday, market has closed (>= 16:00 IST), and today's data is missing:
-        if now.weekday() < 5 and now.hour >= AUTO_REFRESH_HOUR and (not latest or latest < today):
+        if not latest or latest < last_market_day:
             logger.info(
-                "Catch-up refresh triggered: latest stored date is %s, today is %s",
+                "Catch-up refresh triggered: latest stored date is %s, last completed market day was %s",
                 latest,
-                today,
+                last_market_day,
             )
             _run_refresh()
+        else:
+            logger.info("Market data is up to date (latest stored: %s).", latest)
     except Exception as e:
         logger.warning("Startup refresh check warning: %s", e)
 

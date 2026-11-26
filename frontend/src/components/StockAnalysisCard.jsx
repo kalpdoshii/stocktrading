@@ -7,6 +7,8 @@
 import React, { useState } from 'react';
 import { useApi } from '../hooks/useApi';
 import { getPriceData, getPrediction, getTickers } from '../services/api';
+import PredictionScorecard from './PredictionScorecard';
+import WhatIfAndChatPanel from './WhatIfAndChatPanel';
 import {
   ResponsiveContainer,
   ComposedChart,
@@ -281,6 +283,12 @@ export default function StockAnalysisCard({ ticker, onSelectTicker, watchlist = 
           <div className="stat-box-value">0.68%</div>
         </div>
       </div>
+
+      {/* Interactive What-If Simulator & AI Chat */}
+      <WhatIfAndChatPanel ticker={ticker} />
+
+      {/* Live Prediction Scorecard */}
+      <PredictionScorecard ticker={ticker} />
     </div>
   );
 }

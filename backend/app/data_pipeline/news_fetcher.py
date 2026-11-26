@@ -48,7 +48,7 @@ def build_news_query(ticker: str) -> str:
     return TICKER_TO_COMPANY.get(ticker, ticker.removesuffix(".NS"))
 
 
-def fetch_news(tickers: list[str] | None = None, days_back: int = 30) -> dict:
+def fetch_news(tickers: list[str] | None = None, days_back: int = 7) -> dict:
     """
     Fetch news headlines for each ticker and store in MySQL.
 
@@ -143,9 +143,13 @@ def fetch_news(tickers: list[str] | None = None, days_back: int = 30) -> dict:
                 logger.info(f"  {ticker}: {headlines_stored} new headlines stored")
 
             except Exception as e:
+                err_msg = str(e).lower()
                 logger.error(f"  Error fetching news for {ticker}: {e}")
                 db.rollback()
                 results[ticker] = 0
+                if "ratelimited" in err_msg or "apikeyexhausted" in err_msg or "maximumresultsreached" in err_msg or "429" in err_msg:
+                    logger.warning("NewsAPI rate limit or daily quota reached. Stopping further news requests.")
+                    break
 
     finally:
         db.close()

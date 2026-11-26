@@ -5,11 +5,16 @@
  */
 
 import React from 'react';
+import RefreshControl from './RefreshControl';
+import AlertsBell from './AlertsBell';
 
 const TABS = [
   { id: 'overview', label: 'Overview', icon: 'grid' },
+  { id: 'screener', label: 'Screener', icon: 'screener' },
   { id: 'news', label: 'Market News', icon: 'newspaper' },
   { id: 'analysis', label: 'Stock Analysis', icon: 'chart' },
+  { id: 'compare', label: 'Compare', icon: 'compare' },
+  { id: 'portfolio', label: 'Portfolio', icon: 'portfolio' },
   { id: 'sentiment', label: 'Sentiment', icon: 'gauge' },
   { id: 'backtest', label: 'Backtest', icon: 'analytics' },
 ];
@@ -55,6 +60,27 @@ function TabIcon({ type }) {
       </svg>
     );
   }
+  if (type === 'compare') {
+    return (
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <path d="M18 20V10" /><path d="M12 20V4" /><path d="M6 20v-6" />
+      </svg>
+    );
+  }
+  if (type === 'screener') {
+    return (
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />
+      </svg>
+    );
+  }
+  if (type === 'portfolio') {
+    return (
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <rect x="2" y="7" width="20" height="14" rx="2" /><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16" />
+      </svg>
+    );
+  }
   return null;
 }
 
@@ -92,8 +118,11 @@ export default function Navbar({ activeTab, onSelectTab }) {
         })}
       </nav>
 
-      {/* Right placeholder to keep center tabs perfectly balanced */}
-      <div className="header-navbar__right-spacer" />
+      {/* Right: Alerts Bell + Live Data Refresh & Status Control */}
+      <div className="header-navbar__actions" style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+        <AlertsBell />
+        <RefreshControl />
+      </div>
     </header>
   );
 }

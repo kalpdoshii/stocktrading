@@ -9,11 +9,12 @@ GET /api/ml/experiments            → historical experiment runs
 
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.config import TICKERS
-from app.models import Prediction, ModelMetric, ExperimentRecord
+from app.models import Prediction, ModelMetric, ExperimentRecord, PriceData
 
 router = APIRouter(tags=["Predictions"])
 
@@ -125,6 +126,153 @@ def get_prediction_history(
         "model_version": model_version,
         "history": history,
     }
+
+
+@router.get("/predict-scorecard/{ticker}")
+def get_prediction_scorecard(
+    ticker: str,
+    model_version: str = "sentiment_v1",
+    limit: int = 90,
+    db: Session = Depends(get_db),
+):
+    """
+    Grade past predictions for a ticker against actual next-trading-day price outcomes.
+    Returns hit-rate, UP/DOWN accuracy, current streak, confidence buckets, and recent outcomes.
+    """
+    ticker = ticker.upper()
+    if ticker not in TICKERS:
+        raise HTTPException(status_code=404, detail=f"Ticker '{ticker}' not configured")
+
+    predictions = (
+        db.query(Prediction)
+        .filter(
+            Prediction.ticker == ticker,
+            Prediction.model_version == model_version,
+        )
+        .order_by(Prediction.date.desc())
+        .limit(max(1, min(limit, 365)))
+        .all()
+    )
+
+    prices = (
+        db.query(PriceData.date, PriceData.close)
+        .filter(PriceData.ticker == ticker, PriceData.close.isnot(None))
+        .order_by(PriceData.date.asc())
+        .all()
+    )
+
+    price_dates = [p.date for p in prices]
+    price_closes = [float(p.close) for p in prices]
+
+    from bisect import bisect_right
+
+    graded = []
+    abstained_count = 0
+    for pred in reversed(predictions):
+        # Find the close on or before pred.date, and the next trading day's close
+        idx = bisect_right(price_dates, pred.date) - 1
+        if idx < 0 or idx + 1 >= len(price_dates):
+            continue
+
+        base_close = price_closes[idx]
+        next_close = price_closes[idx + 1]
+        if base_close <= 0:
+            continue
+
+        actual_return_pct = ((next_close - base_close) / base_close) * 100.0
+        actual_dir = "UP" if next_close > base_close else "DOWN"
+        conf = float(pred.calibrated_confidence or pred.confidence or 0.0)
+
+        if pred.signal_dir == "HOLD":
+            abstained_count += 1
+            is_correct = None
+        else:
+            is_correct = pred.signal_dir == actual_dir
+
+        graded.append({
+            "date": str(pred.date),
+            "next_date": str(price_dates[idx + 1]),
+            "signal": pred.signal_dir,
+            "confidence": round(conf, 4),
+            "actual_dir": actual_dir,
+            "actual_return_pct": round(actual_return_pct, 2),
+            "is_correct": is_correct,
+        })
+
+    directional = [g for g in graded if g["is_correct"] is not None]
+    correct_count = sum(1 for g in directional if g["is_correct"])
+    hit_rate = round((correct_count / len(directional)) * 100.0, 2) if directional else None
+
+    up_preds = [g for g in directional if g["signal"] == "UP"]
+    down_preds = [g for g in directional if g["signal"] == "DOWN"]
+    up_accuracy = round((sum(1 for g in up_preds if g["is_correct"]) / len(up_preds)) * 100.0, 2) if up_preds else None
+    down_accuracy = round((sum(1 for g in down_preds if g["is_correct"]) / len(down_preds)) * 100.0, 2) if down_preds else None
+
+    # Current hit/miss streak on directional predictions
+    current_streak = 0
+    if directional:
+        last_hit = directional[-1]["is_correct"]
+        for g in reversed(directional):
+            if g["is_correct"] == last_hit:
+                current_streak += 1 if last_hit else -1
+            else:
+                break
+
+    # Confidence buckets
+    bucket_defs = [
+        ("55–65%", 0.55, 0.65),
+        ("65–75%", 0.65, 0.75),
+        ("75%+", 0.75, 1.01),
+    ]
+    confidence_buckets = []
+    for label, low, high in bucket_defs:
+        in_bucket = [g for g in directional if low <= g["confidence"] < high]
+        b_hits = sum(1 for g in in_bucket if g["is_correct"])
+        confidence_buckets.append({
+            "bucket": label,
+            "count": len(in_bucket),
+            "hit_rate": round((b_hits / len(in_bucket)) * 100.0, 2) if in_bucket else None,
+        })
+
+    return {
+        "ticker": ticker,
+        "model_version": model_version,
+        "total_predictions": len(graded),
+        "directional_predictions": len(directional),
+        "correct_predictions": correct_count,
+        "abstained_count": abstained_count,
+        "hit_rate": hit_rate,
+        "up_accuracy": up_accuracy,
+        "down_accuracy": down_accuracy,
+        "current_streak": current_streak,
+        "confidence_buckets": confidence_buckets,
+        "recent_outcomes": list(reversed(graded[-20:])),
+    }
+
+
+class WhatIfRequest(BaseModel):
+    sentiment_delta: float = Field(0.0, ge=-1.0, le=1.0)
+    return_delta_pct: float = Field(0.0, ge=-15.0, le=15.0)
+    rsi_override: Optional[float] = Field(None, ge=0.0, le=100.0)
+
+
+@router.post("/predict/{ticker}/what-if")
+def run_what_if_simulation(ticker: str, req: WhatIfRequest):
+    """Simulate how perturbed sentiment, return, or RSI changes the model prediction."""
+    ticker = ticker.upper()
+    if ticker not in TICKERS:
+        raise HTTPException(status_code=404, detail=f"Ticker '{ticker}' not configured")
+
+    try:
+        from app.ml.predict import simulate_what_if
+        return simulate_what_if(
+            ticker=ticker,
+            sentiment_delta=req.sentiment_delta,
+            return_delta_pct=req.return_delta_pct,
+            rsi_override=req.rsi_override,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"What-if simulation failed: {str(e)}")
 
 
 @router.get("/metrics/compare")

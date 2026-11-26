@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 from app.database import SessionLocal
 from app.models import PriceData, SentimentScore
 from app.features.technical import compute_indicators
+from app.stock_universe import TICKER_METADATA
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +43,14 @@ SENTIMENT_FEATURES = [
     "sentiment_compound",
     "sentiment_positive",
     "sentiment_negative",
+]
+
+# Macro & sector-relative market context features for Indian equities
+MARKET_CONTEXT_FEATURES = [
+    "nifty_return_pct",
+    "nifty_volatility_20",
+    "india_vix_close",
+    "sector_rel_strength",
 ]
 
 
@@ -104,6 +113,17 @@ def load_sentiment_data(ticker: str) -> pd.DataFrame:
         )
 
         if not rows:
+            rows = (
+                db.query(SentimentScore)
+                .filter(
+                    SentimentScore.ticker == ticker,
+                    SentimentScore.source_type == "news",
+                )
+                .order_by(SentimentScore.date)
+                .all()
+            )
+
+        if not rows:
             logger.warning(f"No sentiment data found for {ticker}")
             return pd.DataFrame()
 
@@ -120,10 +140,83 @@ def load_sentiment_data(ticker: str) -> pd.DataFrame:
         db.close()
 
 
+def merge_market_context_features(df: pd.DataFrame, ticker: str) -> pd.DataFrame:
+    """
+    Merge NIFTY 50 (`^NSEI`), India VIX (`^INDIAVIX`), and sector-relative
+    strength features onto a stock's DataFrame by `date`.
+    Gracefully fills missing index data with 0.0 so pipelines never fail.
+    """
+    out = df.copy()
+    nifty_df = load_price_data("^NSEI")
+    if not nifty_df.empty and "close" in nifty_df.columns:
+        nifty_df = nifty_df.sort_values("date").copy()
+        nifty_df["nifty_return_pct"] = nifty_df["close"].pct_change() * 100.0
+        nifty_df["nifty_volatility_20"] = nifty_df["nifty_return_pct"].rolling(20).std()
+        out = out.merge(
+            nifty_df[["date", "nifty_return_pct", "nifty_volatility_20"]],
+            on="date",
+            how="left",
+        )
+    else:
+        out["nifty_return_pct"] = 0.0
+        out["nifty_volatility_20"] = 0.0
+
+    vix_df = load_price_data("^INDIAVIX")
+    if not vix_df.empty and "close" in vix_df.columns:
+        vix_df = vix_df[["date", "close"]].rename(columns={"close": "india_vix_close"})
+        out = out.merge(vix_df, on="date", how="left")
+    else:
+        out["india_vix_close"] = 0.0
+
+    # Sector-relative strength: stock daily return minus equal-weighted sector peers' daily return
+    sector = TICKER_METADATA.get(ticker.upper(), {}).get("sector")
+    peer_tickers = [
+        t for t, meta in TICKER_METADATA.items()
+        if meta.get("sector") == sector and t != ticker.upper()
+    ] if sector else []
+
+    if peer_tickers and "daily_return_pct" in out.columns:
+        db: Session = SessionLocal()
+        try:
+            peer_rows = (
+                db.query(PriceData.ticker, PriceData.date, PriceData.close)
+                .filter(PriceData.ticker.in_(peer_tickers), PriceData.close.isnot(None))
+                .order_by(PriceData.ticker, PriceData.date)
+                .all()
+            )
+        finally:
+            db.close()
+
+        if peer_rows:
+            pdf = pd.DataFrame(
+                [{"ticker": r.ticker, "date": r.date, "close": float(r.close)} for r in peer_rows]
+            )
+            pdf["ret"] = pdf.groupby("ticker")["close"].pct_change() * 100.0
+            sector_avg = pdf.groupby("date", as_index=False)["ret"].mean().rename(
+                columns={"ret": "_sector_avg_ret"}
+            )
+            out = out.merge(sector_avg, on="date", how="left")
+            out["sector_rel_strength"] = out["daily_return_pct"] - out["_sector_avg_ret"].fillna(
+                out["daily_return_pct"]
+            )
+            out = out.drop(columns=["_sector_avg_ret"])
+        else:
+            out["sector_rel_strength"] = 0.0
+    else:
+        out["sector_rel_strength"] = 0.0
+
+    for col in MARKET_CONTEXT_FEATURES:
+        if col in out.columns:
+            out[col] = out[col].ffill().fillna(0.0)
+
+    return out
+
+
 def build_feature_matrix(
     ticker: str,
     include_sentiment: bool = False,
     test_ratio: float = 0.2,
+    include_market_context: bool = False,
 ) -> tuple:
     """
     Build a complete feature matrix for model training.
@@ -170,6 +263,10 @@ def build_feature_matrix(
             logger.warning(
                 f"No sentiment data for {ticker} — using price features only"
             )
+
+    if include_market_context:
+        df = merge_market_context_features(df, ticker)
+        feature_names.extend(MARKET_CONTEXT_FEATURES)
 
     # Step 4: Create target label
     # 1 if tomorrow's close > today's close, else 0
@@ -218,6 +315,7 @@ def build_feature_matrix(
 def build_feature_dataframe(
     ticker: str,
     include_sentiment: bool = False,
+    include_market_context: bool = False,
 ) -> tuple[pd.DataFrame, list[str]]:
     """
     Build a clean DataFrame containing dates, features, and target without splitting.
@@ -240,7 +338,16 @@ def build_feature_dataframe(
             for col in SENTIMENT_FEATURES:
                 if col in df.columns:
                     df[col] = df[col].ffill().fillna(0.0)
-            feature_names.extend(SENTIMENT_FEATURES)
+                else:
+                    df[col] = 0.0
+        else:
+            for col in SENTIMENT_FEATURES:
+                df[col] = 0.0
+        feature_names.extend(SENTIMENT_FEATURES)
+
+    if include_market_context:
+        df = merge_market_context_features(df, ticker)
+        feature_names.extend(MARKET_CONTEXT_FEATURES)
 
     # Next-day direction target
     df["target"] = (df["close"].shift(-1) > df["close"]).astype(int)

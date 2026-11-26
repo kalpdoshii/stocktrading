@@ -15,6 +15,7 @@ from datetime import datetime, timedelta
 
 import pandas as pd
 import yfinance as yf
+from sqlalchemy import func
 from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.orm import Session
 
@@ -24,19 +25,22 @@ from app.models import PriceData
 
 logger = logging.getLogger(__name__)
 
+MARKET_INDEX_TICKERS = ["^NSEI", "^INDIAVIX"]
+
 
 def fetch_prices(tickers: list[str] | None = None, years: int | None = None) -> dict:
     """
     Fetch historical OHLCV data for each ticker and store in MySQL.
 
     Args:
-        tickers: List of stock symbols. Defaults to config.TICKERS.
+        tickers: List of stock symbols. Defaults to config.TICKERS + market indices.
         years: How many years of history to fetch. Defaults to config setting.
 
     Returns:
         dict: {ticker: number_of_rows_inserted} summary.
     """
-    tickers = tickers or TICKERS
+    if tickers is None:
+        tickers = list(dict.fromkeys([*TICKERS, *MARKET_INDEX_TICKERS]))
     years = years or PRICE_HISTORY_YEARS
 
     # Calculate date range (end_date + 1 day because yfinance 'end' is exclusive)
@@ -55,12 +59,19 @@ def fetch_prices(tickers: list[str] | None = None, years: int | None = None) -> 
     try:
         for ticker in tickers:
             try:
-                logger.info(f"  Downloading {ticker}...")
+                # If years was not explicitly specified, check if ticker already has recent data
+                ticker_start = start_date
+                if years == PRICE_HISTORY_YEARS:
+                    latest_date = db.query(func.max(PriceData.date)).filter(PriceData.ticker == ticker).scalar()
+                    if latest_date and (now.date() - latest_date).days < 180:
+                        ticker_start = datetime.combine(latest_date - timedelta(days=5), datetime.min.time())
+
+                logger.info(f"  Downloading {ticker} from {ticker_start.date()}...")
 
                 # Download OHLCV data from Yahoo Finance
                 df = yf.download(
                     ticker,
-                    start=start_date.strftime("%Y-%m-%d"),
+                    start=ticker_start.strftime("%Y-%m-%d"),
                     end=end_date.strftime("%Y-%m-%d"),
                     progress=False,  # suppress progress bar
                 )
@@ -77,21 +88,23 @@ def fetch_prices(tickers: list[str] | None = None, years: int | None = None) -> 
                 # Reset index to get Date as a column
                 df = df.reset_index()
 
-                # Prepare rows for insertion
-                rows_inserted = 0
+                # Prepare rows for batch insertion
+                row_dicts = []
                 for _, row in df.iterrows():
-                    # Use MySQL INSERT ... ON DUPLICATE KEY UPDATE to handle re-runs
-                    stmt = mysql_insert(PriceData).values(
-                        ticker=ticker,
-                        date=row["Date"].date() if hasattr(row["Date"], "date") else row["Date"],
-                        open=float(row["Open"]) if pd.notna(row["Open"]) else None,
-                        high=float(row["High"]) if pd.notna(row["High"]) else None,
-                        low=float(row["Low"]) if pd.notna(row["Low"]) else None,
-                        close=float(row["Close"]) if pd.notna(row["Close"]) else None,
-                        adj_close=float(row.get("Adj Close", row["Close"])) if pd.notna(row["Close"]) else None,
-                        volume=int(row["Volume"]) if pd.notna(row["Volume"]) else None,
-                    )
-                    # On duplicate (ticker, date), update the price values
+                    d = row["Date"].date() if hasattr(row["Date"], "date") else row["Date"]
+                    row_dicts.append({
+                        "ticker": ticker,
+                        "date": d,
+                        "open": float(row["Open"]) if pd.notna(row["Open"]) else None,
+                        "high": float(row["High"]) if pd.notna(row["High"]) else None,
+                        "low": float(row["Low"]) if pd.notna(row["Low"]) else None,
+                        "close": float(row["Close"]) if pd.notna(row["Close"]) else None,
+                        "adj_close": float(row.get("Adj Close", row["Close"])) if pd.notna(row.get("Adj Close", row["Close"])) else None,
+                        "volume": int(row["Volume"]) if pd.notna(row["Volume"]) else None,
+                    })
+
+                if row_dicts:
+                    stmt = mysql_insert(PriceData).values(row_dicts)
                     stmt = stmt.on_duplicate_key_update(
                         open=stmt.inserted.open,
                         high=stmt.inserted.high,
@@ -101,11 +114,10 @@ def fetch_prices(tickers: list[str] | None = None, years: int | None = None) -> 
                         volume=stmt.inserted.volume,
                     )
                     db.execute(stmt)
-                    rows_inserted += 1
+                    db.commit()
 
-                db.commit()
-                results[ticker] = rows_inserted
-                logger.info(f"  {ticker}: {rows_inserted} rows stored")
+                results[ticker] = len(row_dicts)
+                logger.info(f"  {ticker}: {len(row_dicts)} rows stored")
 
             except Exception as e:
                 logger.error(f"  Error fetching {ticker}: {e}")
